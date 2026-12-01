@@ -1,0 +1,66 @@
+---
+- name: Deploy DevOps Final application and monitoring stack
+  hosts: all
+  vars:
+    app_dir: /Users/arkadijpetuhov/devops-final-deploy
+    ghcr_image: ghcr.io/pingwincheck06/devops-final:latest
+
+  tasks:
+    - name: Ensure project directory exists
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Copy prometheus configuration
+      ansible.builtin.copy:
+        src: prometheus.yml
+        dest: "{{ app_dir }}/prometheus.yml"
+        mode: "0644"
+
+    - name: Render docker-compose.yml for deployment
+      ansible.builtin.copy:
+        dest: "{{ app_dir }}/docker-compose.yml"
+        mode: "0644"
+        content: |
+          services:
+            app:
+              platform: linux/amd64
+              image: {{ ghcr_image }}
+              container_name: devops-final-app
+              ports:
+                - "3000:3000"
+              restart: unless-stopped
+
+            prometheus:
+              image: prom/prometheus:latest
+              container_name: devops-final-prometheus
+              volumes:
+                - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+              ports:
+                - "9090:9090"
+              depends_on:
+                - app
+              restart: unless-stopped
+
+            grafana:
+              image: grafana/grafana:latest
+              container_name: devops-final-grafana
+              ports:
+                - "3001:3000"
+              depends_on:
+                - prometheus
+              restart: unless-stopped
+
+    - name: Pull latest application image
+      ansible.builtin.command:
+        cmd: docker pull --platform linux/amd64 {{ ghcr_image }}
+      register: pull_result
+      changed_when: "'Downloaded newer image' in pull_result.stdout or 'Pull complete' in pull_result.stdout"
+
+    - name: Start or update Docker Compose stack
+      ansible.builtin.command:
+        cmd: docker compose up -d --remove-orphans
+        chdir: "{{ app_dir }}"
+      register: compose_result
+      changed_when: "'Started' in compose_result.stdout or 'Created' in compose_result.stdout or 'Recreated' in compose_result.stdout"
